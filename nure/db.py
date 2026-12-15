@@ -1,60 +1,53 @@
-import boto3
+import json
+import os
 
 from nure.event import Event
 
-sdb = boto3.client("sdb", region_name="us-west-1")
+DB_PATH = "/tmp/schedules.json"
+
+
+def _load_db() -> dict:
+    if not os.path.exists(DB_PATH):
+        return {}
+    with open(DB_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _save_db(data: dict) -> None:
+    with open(DB_PATH, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
 
 
 def delete_schedule(schedule_id: str) -> None:
-    sdb.delete_domain(DomainName=schedule_id)
+    data = _load_db()
+    data.pop(str(schedule_id), None)
+    _save_db(data)
 
 
 def create_schedule(schedule_id: str) -> None:
-    sdb.create_domain(DomainName=schedule_id)
-
-
-def split_list(lst, chunk_size):
-    """Splits a list into chunks of specified size."""
-    return [lst[i : i + chunk_size] for i in range(0, len(lst), chunk_size)]
+    data = _load_db()
+    data[str(schedule_id)] = []
+    _save_db(data)
 
 
 def put_schedule(schedule_id: str, events: list[Event]) -> None:
-    for chunk in split_list(events, 25):
-        sdb.batch_put_attributes(
-            DomainName=schedule_id,
-            Items=[
-                {
-                    "Name": event.start_date
-                    + " "
-                    + event.start_time
-                    + " "
-                    + event.title,
-                    "Attributes": [
-                        {"Name": "title", "Value": event.title},
-                        {"Name": "start_date", "Value": event.start_date},
-                        {"Name": "start_time", "Value": event.start_time},
-                        {"Name": "end_date", "Value": event.end_date},
-                        {"Name": "end_time", "Value": event.end_time},
-                    ],
-                }
-                for event in chunk
-            ],
+    data = _load_db()
+    items = data.setdefault(str(schedule_id), [])
+    for event in events:
+        items.append(
+            {
+                "title": event.title,
+                "start_date": event.start_date,
+                "start_time": event.start_time,
+                "end_date": event.end_date,
+                "end_time": event.end_time,
+            }
         )
+    _save_db(data)
 
 
 def select(schedule_id: str, start_date: str) -> list[Event]:
-    # Reference: https://docs.aws.amazon.com/AmazonSimpleDB/latest/DeveloperGuide/SimpleQueriesSelect.html
-    result = sdb.select(
-        SelectExpression=f"select * from `{schedule_id}` where start_date = '{start_date}'"
-    )
-
-    items = result.get("Items", [])
-
-    events: list[Event] = []
-
-    for item in items:
-        attrs = item["Attributes"]
-        kwargs = {attr["Name"]: attr["Value"] for attr in attrs}
-        events.append(Event(**kwargs))
-
+    data = _load_db()
+    items = data.get(str(schedule_id), [])
+    events = [Event(**item) for item in items if item.get("start_date") == start_date]
     return sorted(events, key=lambda e: e.start_time)
