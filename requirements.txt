@@ -1,0 +1,5 @@
+boto3==1.44.22
+botocore==1.44.22
+pytest==9.2.0
+python-telegram-bot==22.8
+troposphere==4.11.1
